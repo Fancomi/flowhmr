@@ -35,9 +35,9 @@ def load_split(cands_dir, split):
     return clips
 
 
-def clip_target(clip):
+def clip_target(clip, slots=K_SLOTS):
     """[F, K, 3] float32 slots in [0, 1] from the rows' balls (input px)."""
-    return assign_slots([r["balls"] for r in clip["rows"]], K_SLOTS, W, H)
+    return assign_slots([r["balls"] for r in clip["rows"]], slots, W, H)
 
 
 def normalise_cands(c):
@@ -49,7 +49,8 @@ def normalise_cands(c):
 
 
 class GenWindows(Dataset):
-    """Items: {"cands" [T,N,C], "cand_mask" [T,N], "target" [T,K,3] in [-1,1], "frame_mask" [T]}.
+    """Items: {"cands" [T,N,C], "cand_mask" [T,N], "target" [T,K,3] in [-1,1], "frame_mask" [T],
+    "partial" [T] (a real ball may be unlabelled on this frame)}.
 
     ``train``: windows start at random offsets (``seed`` + epoch via ``set_epoch``), and
     candidates are perturbed (``drop``: zero a candidate; heat jitter) so the generator does not
@@ -57,9 +58,10 @@ class GenWindows(Dataset):
     Eval: windows at ``stride`` (every frame covered); ``index`` keeps (clip, start).
     """
 
-    def __init__(self, clips, length=64, stride=32, train=False, drop=0.0, seed=0):
+    def __init__(self, clips, length=64, stride=32, train=False, drop=0.0, seed=0,
+                 slots=K_SLOTS):
         self.clips, self.length, self.train, self.drop = clips, int(length), train, float(drop)
-        self.targets = [clip_target(c) for c in clips]
+        self.targets = [clip_target(c, slots) for c in clips]
         self.seed, self.epoch = int(seed), 0
         self.index = []
         for ci, c in enumerate(clips):
@@ -96,7 +98,10 @@ class GenWindows(Dataset):
             cands[..., 2] = np.clip(cands[..., 2] * rng.uniform(0.7, 1.3, cand_mask.shape), 0, 1) \
                 * cand_mask
         frame_mask = np.arange(t) < valid
+        partial = np.zeros(t, bool)
+        partial[:valid] = [r["partial"] for r in clip["rows"][start:end]]
         target[..., :3] = target[..., :3] * 2.0 - 1.0
         return {"cands": torch.from_numpy(cands), "cand_mask": torch.from_numpy(cand_mask),
                 "target": torch.from_numpy(target), "frame_mask": torch.from_numpy(frame_mask),
+                "partial": torch.from_numpy(partial),
                 "clip": ci, "start": start}

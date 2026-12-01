@@ -8,8 +8,10 @@ Decode modes:
   raw  - the generated (x, y) as is (the generator alone);
   snap - (x, y) moved to the nearest detector candidate within ``snap_px`` (else kept): the
          "local heatmap correction" of the handoff, since candidates are heatmap peaks;
-  ptr  - (pointer head only) the candidate the slot points to; generated (x, y) if it points to
-         none. Visibility is always the generated one.
+  ptr  - (pointer head only) the slot's most likely candidate when p(none) < 0.5, else the
+         generated (x, y); visibility is the generated one. ``to_rows(gate=...)`` variants:
+         "vis" (default) / "ptr" (emit iff p(none) < none_thr, pointed peak only) /
+         "or" (vis or pointer).
 """
 import numpy as np
 import torch
@@ -21,9 +23,11 @@ from .data import H, W, GenWindows
 
 @torch.no_grad()
 def generate(model, clips, length=64, batch=64, steps=10, seed=0, device="cuda"):
-    """-> per clip float32 [F, K, 4] (x px, y px, visibility in [-1, 1], pointer index or -1)."""
-    ds = GenWindows(clips, length=length, stride=max(1, length // 2), train=False)
-    out = [np.zeros((len(c["rows"]), model.slots, 4), np.float32) for c in clips]
+    """-> per clip float32 [F, K, 5] (x px, y px, visibility in [-1, 1], best candidate index,
+    p(none)); without a pointer head the last two are -1 and 1."""
+    ds = GenWindows(clips, length=length, stride=max(1, length // 2), train=False,
+                    slots=model.slots)
+    out = [np.zeros((len(c["rows"]), model.slots, 5), np.float32) for c in clips]
     best = [np.full(len(c["rows"]), np.inf) for c in clips]
     gen = torch.Generator(device=device).manual_seed(seed)
     model.eval()
@@ -34,10 +38,12 @@ def generate(model, clips, length=64, batch=64, steps=10, seed=0, device="cuda")
         with torch.autocast("cuda", dtype=torch.bfloat16):
             x, ptr = model.sample(b["cands"], b["cand_mask"], b["frame_mask"], steps=steps,
                                   generator=gen)
-            n_cand = b["cands"].shape[2]
-            ptr = torch.full(x.shape[:3], -1, device=x.device) if ptr is None else \
-                torch.where(ptr == n_cand, -1, ptr)
-            x = torch.cat([x.float(), ptr[..., None].float()], -1).cpu().numpy()
+            if ptr is None:
+                extra = torch.stack([torch.full(x.shape[:3], -1.0, device=x.device),
+                                     torch.ones(x.shape[:3], device=x.device)], -1)
+            else:
+                extra = torch.stack([ptr[..., :-1].argmax(-1).float(), ptr[..., -1]], -1)
+            x = torch.cat([x.float(), extra.float()], -1).cpu().numpy()
         for it, xi in zip(items, x):
             ci, s = it["clip"], it["start"]
             n = int(it["frame_mask"].sum())
@@ -51,17 +57,48 @@ def generate(model, clips, length=64, batch=64, steps=10, seed=0, device="cuda")
     return out
 
 
-def to_rows(clips, gen, snap_px=None, vis_thr=0.0, use_ptr=False):
+def generate_votes(model, clips, samples=8, seed=0, **kw):
+    """Pointer-head ensemble: -> per clip float32 [F, N] fraction of the ``samples`` noise draws
+    in which some visible slot points (p(none) < 0.5) at each candidate."""
+    votes = [np.zeros((len(c["rows"]), c["cands"].shape[1]), np.float32) for c in clips]
+    for s in range(samples):
+        for v, gc in zip(votes, generate(model, clips, seed=seed + s, **kw)):
+            hit = np.zeros(v.shape, dtype=bool)
+            f, k = np.nonzero((gc[..., 2] > 0) & (gc[..., 4] < 0.5) & (gc[..., 3] >= 0))
+            hit[f, gc[f, k, 3].astype(int)] = True
+            v += hit
+    return [v / samples for v in votes]
+
+
+def votes_to_rows(clips, votes, thr=0.5, max_balls=2):
+    """Contract rows: candidates with vote >= thr, most voted first, at most ``max_balls``."""
+    rows = []
+    for clip, vc in zip(clips, votes):
+        cands = clip["cands"].astype(np.float32)
+        for r, vf, cf in zip(clip["rows"], vc, cands):
+            order = [j for j in np.argsort(-vf, kind="stable") if vf[j] >= thr][:max_balls]
+            rows.append(dict(r, points=[[float(cf[j, 0]), float(cf[j, 1])] for j in order]))
+    return rows
+
+
+def to_rows(clips, gen, snap_px=None, vis_thr=0.0, use_ptr=False, gate="vis", none_thr=0.5):
     """Contract rows with generator points (optionally pointer-decoded / snapped to candidates)."""
     rows = []
     for clip, g in zip(clips, gen):
         cands = clip["cands"].astype(np.float32)
         for r, gf, cf in zip(clip["rows"], g, cands):
             pts = []
-            for x, y, v, j in gf:
-                if v <= vis_thr:
+            for x, y, v, j, p_none in gf:
+                pointed = j >= 0 and p_none < none_thr
+                if gate == "ptr":
+                    keep = pointed
+                elif gate == "or":
+                    keep = v > vis_thr or pointed
+                else:
+                    keep = v > vis_thr
+                if not keep:
                     continue
-                if use_ptr and j >= 0:
+                if use_ptr and pointed:
                     x, y = float(cf[int(j), 0]), float(cf[int(j), 1])
                 elif snap_px is not None:
                     valid = cf[:, 2] > 0

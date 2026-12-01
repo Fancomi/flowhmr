@@ -25,6 +25,8 @@ def main():
     p.add_argument("--steps", default="10")
     p.add_argument("--vis", default="-0.6,-0.4,-0.2,0.0,0.2")
     p.add_argument("--snap", default="4")
+    p.add_argument("--none-thr", default="0.5")
+    p.add_argument("--gates", default="vis")
     args = p.parse_args()
     ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
     a = ck["args"]
@@ -38,9 +40,12 @@ def main():
         for thr in map(float, args.vis.split(",")):
             modes = [("raw", None, False)] + [(f"snap{x}", float(x), False)
                                               for x in args.snap.split(",")]
-            modes += [("ptr", None, True)] if model.pointer else []
-            for mode, snap, ptr in modes:
-                s = summary({k: to_rows(val[k], gens[k], snap, thr, ptr) for k in val},
+            modes = [m + ("vis", 0.5) for m in modes]
+            if model.pointer:
+                modes += [(f"ptr/{g}/{nt}", None, True, g, float(nt))
+                          for g in args.gates.split(",") for nt in args.none_thr.split(",")]
+            for mode, snap, ptr, gate, nt in modes:
+                s = summary({k: to_rows(val[k], gens[k], snap, thr, ptr, gate, nt) for k in val},
                             protocol.VALIDATION)
                 print(json.dumps({"step": ck["step"], "sample_steps": steps, "vis": thr,
                                   "mode": mode, "score": round(s["score"], 4),

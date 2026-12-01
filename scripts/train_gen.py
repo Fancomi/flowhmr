@@ -51,6 +51,8 @@ def main():
     p.add_argument("--n-single", type=int, default=2)
     p.add_argument("--slots", type=int, default=2)
     p.add_argument("--pointer", action="store_true", help="pointer decode head over candidates")
+    p.add_argument("--partial-mask", action="store_true",
+                   help="no visibility/pointer target for unlabelled slots on partial frames")
     p.add_argument("--overfit", action="store_true", help="fixed batch from the first train split")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--workers", type=int, default=8)
@@ -69,7 +71,7 @@ def main():
     splits = args.train_splits.split(",")
     clips = [c for s in (splits[:1] if args.overfit else splits) for c in load_split(args.cands, s)]
     train = GenWindows(clips, length=args.length, stride=args.length // 2, train=not args.overfit,
-                       drop=0.0 if args.overfit else args.drop, seed=args.seed)
+                       drop=0.0 if args.overfit else args.drop, seed=args.seed, slots=args.slots)
     model = ShuttleMMDiT(slots=args.slots, dim=args.dim, n_double=args.n_double,
                          n_single=args.n_single, pointer=args.pointer).to(dev)
     emit({"train_windows": len(train), "clips": len(clips),
@@ -82,7 +84,7 @@ def main():
         g = torch.Generator().manual_seed(args.seed)
         idx = torch.randperm(len(train), generator=g)[:args.batch].tolist()
         fixed = to_dev({k: torch.stack([train[i][k] for i in idx])
-                        for k in ("cands", "cand_mask", "target", "frame_mask")}, dev)
+                        for k in ("cands", "cand_mask", "target", "frame_mask", "partial")}, dev)
         batches = iter(lambda: fixed, None)
     else:
         protocol = load_protocol()
@@ -105,7 +107,7 @@ def main():
         batch = next(batches)
         batch = batch if args.overfit else to_dev(batch, dev)
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            loss, parts = flow_loss(model, batch)
+            loss, parts = flow_loss(model, batch, partial_mask=args.partial_mask)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         gn = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -125,6 +127,7 @@ def main():
             ckpt = {"model": model.state_dict(), "args": vars(args) | {"out": str(args.out),
                     "cands": str(args.cands)}, "step": step}
             torch.save(ckpt, args.out / "last.pt")
+            torch.save(ckpt, args.out / f"step{step}.pt")
             rec = {"step": step, "val": {}}
             for mode, s in res.items():
                 rec["val"][mode] = {"score": s["score"], **{k: {"fdr": v["fdr"], "miss": v["miss"],

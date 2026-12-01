@@ -128,7 +128,7 @@ class ShuttleMMDiT(nn.Module):
     # --------------------------------------------------------------- sampling
     @torch.no_grad()
     def sample(self, cands, cand_mask, frame_mask, steps=10, generator=None):
-        """-> (x1 [B,T,K,3], pointer index [B,T,K] with N = none, or None without the head)."""
+        """-> (x1 [B,T,K,3], pointer probabilities [B,T,K,N+1] (last = none) or None)."""
         b, tt = frame_mask.shape
         x = torch.randn(b, tt, self.slots, DATA, device=cands.device, generator=generator)
         ptr = None
@@ -139,7 +139,7 @@ class ShuttleMMDiT(nn.Module):
             x1, ptr = res if last else (res, None)
             x = x + (x1 - x) / (1 - t.view(b, 1, 1, 1)) / steps
         # at the last step x == x1_hat exactly (dt / (1 - t) = 1)
-        return x, (ptr.argmax(-1) if ptr is not None else None)
+        return x, (ptr.softmax(-1) if ptr is not None else None)
 
 
 def logit_normal(b, device, mean=-0.8, std=0.8, generator=None):
@@ -158,7 +158,7 @@ def pointer_target(x1, cands, cand_mask, tol_px=4.0, w=512, h=288):
     return torch.where(ok, j, torch.full_like(j, n))
 
 
-def flow_loss(model, batch, generator=None, beta_xy=0.01, ptr_w=0.1):
+def flow_loss(model, batch, generator=None, beta_xy=0.01, ptr_w=0.1, partial_mask=False):
     """FlowHMR x1 objective: SmoothL1 of x1_hat vs the clean target.
 
     x/y only where the target slot is visible (an unseen slot's position is a placeholder);
@@ -176,6 +176,9 @@ def flow_loss(model, batch, generator=None, beta_xy=0.01, ptr_w=0.1):
     xy_err = sl1(pred[..., :2], x1[..., :2], reduction="none", beta=beta_xy).sum(-1)
     xy = (xy_err * vis).sum() / vis.sum().clamp_min(1)
     real = fm[..., None].expand_as(vis)
+    if partial_mask and "partial" in batch:
+        # an unlabelled slot on a partially labelled frame may be a real ball: no "absent" target
+        real = real & ~(batch["partial"][..., None] & (x1[..., 2] <= 0))
     vis_err = sl1(pred[..., 2], x1[..., 2], reduction="none")
     vis_l = (vis_err * real).sum() / real.sum().clamp_min(1)
     parts = {"xy": float(xy), "vis": float(vis_l)}
