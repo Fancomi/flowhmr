@@ -51,6 +51,7 @@ def main():
     p.add_argument("--n-single", type=int, default=2)
     p.add_argument("--slots", type=int, default=2)
     p.add_argument("--pointer", action="store_true", help="pointer decode head over candidates")
+    p.add_argument("--ptr-w", type=float, default=0.1, help="pointer cross-entropy weight")
     p.add_argument("--partial-mask", action="store_true",
                    help="no visibility/pointer target for unlabelled slots on partial frames")
     p.add_argument("--overfit", action="store_true", help="fixed batch from the first train split")
@@ -107,7 +108,7 @@ def main():
         batch = next(batches)
         batch = batch if args.overfit else to_dev(batch, dev)
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            loss, parts = flow_loss(model, batch, partial_mask=args.partial_mask)
+            loss, parts = flow_loss(model, batch, partial_mask=args.partial_mask, ptr_w=args.ptr_w)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         gn = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -123,7 +124,8 @@ def main():
                                  steps=args.sample_steps)[0].float()
             emit({"step": step, "overfit_eval": slot_hits(x, batch["target"], batch["frame_mask"])})
         if not args.overfit and (step % args.eval_every == 0 or step == args.steps):
-            res = score(model, val, protocol.VALIDATION, steps=args.sample_steps)
+            res = score(model, val, protocol.VALIDATION, steps=args.sample_steps,
+                        length=args.length)
             ckpt = {"model": model.state_dict(), "args": vars(args) | {"out": str(args.out),
                     "cands": str(args.cands)}, "step": step}
             torch.save(ckpt, args.out / "last.pt")

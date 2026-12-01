@@ -4,6 +4,7 @@
 """
 import argparse
 import json
+import pickle
 import sys
 from pathlib import Path
 
@@ -24,6 +25,8 @@ def main():
     p.add_argument("--ckpt", type=Path, required=True)
     p.add_argument("--samples", type=int, default=8)
     p.add_argument("--thr", default="0.125,0.25,0.375,0.5,0.625")
+    p.add_argument("--save", type=Path, help="pickle {split: votes} here")
+    p.add_argument("--splits", default="validation", help="validation | comma list of splits")
     args = p.parse_args()
     ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
     a = ck["args"]
@@ -31,9 +34,14 @@ def main():
                          n_single=int(a["n_single"]), pointer=True).cuda()
     model.load_state_dict(ck["model"])
     protocol = load_protocol()
-    val = {s: load_split(a["cands"], s) for s in protocol.VALIDATION_SPLITS}
+    names = protocol.VALIDATION_SPLITS if args.splits == "validation" else args.splits.split(",")
+    val = {s: load_split(a["cands"], s) for s in names}
     votes = {s: generate_votes(model, c, samples=args.samples, length=int(a["length"]))
              for s, c in val.items()}
+    if args.save:
+        pickle.dump(votes, open(args.save, "wb"))
+    if args.splits != "validation":
+        return 0
     for thr in map(float, args.thr.split(",")):
         s = summary({k: votes_to_rows(val[k], votes[k], thr) for k in val}, protocol.VALIDATION)
         print(json.dumps({"ckpt": str(args.ckpt), "step": ck["step"], "samples": args.samples,
