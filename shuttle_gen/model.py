@@ -12,6 +12,11 @@ is meaningless; frame position enters as an explicit sinusoidal embedding on bot
 Attention (``narrowband_v2m`` analogue): motion<->motion over the whole window; motion<->context
 within +-``band`` frames; context<->context within +-1 frame.
 
+Optional pointer decode head (``pointer=True``): each generated slot token scores the candidate
+tokens of its own frame plus a "none" key -> which heatmap peak this slot is. Decoding then takes
+that peak's sub-pixel position (learned local heatmap decode); the generated (x, y) is the
+fallback when the slot points to none.
+
 Rectified flow as FlowHMR (configs/grpo/model.yml): x_t = (1-t) noise + t x1, t ~ logit-normal
 (-0.8, 0.8), ``pred_type: x1`` (the network outputs the clean trajectory), Euler sampling with
 v = (x1_hat - x_t) / (1 - t).
@@ -44,7 +49,7 @@ def fourier_xy(xy, n_freq=10):
 
 class ShuttleMMDiT(nn.Module):
     def __init__(self, slots=2, cand_dim=67, dim=256, heads=8, n_double=6, n_single=2,
-                 band=3, mlp_ratio=4.0, max_len=4096):
+                 band=3, mlp_ratio=4.0, max_len=4096, pointer=False):
         super().__init__()
         self.slots, self.dim, self.band = slots, dim, band
         rope = {"max_seq_len": torch.zeros(max_len), "use_real": True}
@@ -64,6 +69,11 @@ class ShuttleMMDiT(nn.Module):
         self.out = nn.Linear(dim, DATA)
         nn.init.zeros_(self.out.weight)       # FlowHMR final_layer zero_init
         nn.init.zeros_(self.out.bias)
+        self.pointer = pointer
+        if pointer:
+            self.ptr_norm = nn.LayerNorm(dim)
+            self.ptr_q, self.ptr_k = nn.Linear(dim, dim), nn.Linear(dim, dim)
+            self.ptr_none = nn.Parameter(torch.zeros(dim))
 
     # ------------------------------------------------------------------ masks
     def mask(self, frame_mask, cand_mask):
@@ -82,8 +92,9 @@ class ShuttleMMDiT(nn.Module):
         return (full[None] & keys[:, None, :])[:, None]
 
     # ---------------------------------------------------------------- forward
-    def forward(self, x_t, t, cands, cand_mask, frame_mask):
-        """x_t [B,T,K,3], t [B], cands [B,T,N,C] (x,y in [0,1], heat, feat) -> x1_hat [B,T,K,3]."""
+    def forward(self, x_t, t, cands, cand_mask, frame_mask, return_ptr=False):
+        """x_t [B,T,K,3], t [B], cands [B,T,N,C] (x,y in [0,1], heat, feat) -> x1_hat [B,T,K,3]
+        (and pointer logits [B,T,K,N+1], last = none, if ``return_ptr``)."""
         b, tt, k, _ = x_t.shape
         n = cands.shape[2]
         frame = self.frame_proj(sinusoid(torch.arange(tt, device=x_t.device), self.dim))  # [T,D]
@@ -103,25 +114,51 @@ class ShuttleMMDiT(nn.Module):
             x = blk(x, tt * k, adapter, attn_mask=mask)
         shift, scale = self.final_mod(adapter).chunk(2, -1)
         out = self.out(modulate(self.final_norm(x[:, :tt * k]), shift=shift, scale=scale))
-        return out.view(b, tt, k, DATA)
+        out = out.view(b, tt, k, DATA)
+        if not return_ptr:
+            return out
+        h = self.ptr_norm(x)
+        q = self.ptr_q(h[:, :tt * k]).view(b, tt, k, -1)
+        kc = self.ptr_k(h[:, tt * k:]).view(b, tt, n, -1)
+        logits = torch.einsum("btkd,btnd->btkn", q, kc)
+        logits = logits.masked_fill(~cand_mask[:, :, None], -1e4)
+        none = (q * self.ptr_none).sum(-1, keepdim=True)
+        return out, torch.cat([logits, none], -1).float() / math.sqrt(self.dim)
 
     # --------------------------------------------------------------- sampling
     @torch.no_grad()
     def sample(self, cands, cand_mask, frame_mask, steps=10, generator=None):
+        """-> (x1 [B,T,K,3], pointer index [B,T,K] with N = none, or None without the head)."""
         b, tt = frame_mask.shape
         x = torch.randn(b, tt, self.slots, DATA, device=cands.device, generator=generator)
+        ptr = None
         for i in range(steps):
             t = torch.full((b,), i / steps, device=cands.device)
-            x1 = self.forward(x, t, cands, cand_mask, frame_mask)
+            last = self.pointer and i == steps - 1
+            res = self.forward(x, t, cands, cand_mask, frame_mask, return_ptr=last)
+            x1, ptr = res if last else (res, None)
             x = x + (x1 - x) / (1 - t.view(b, 1, 1, 1)) / steps
-        return x   # at the last step x == x1_hat exactly (dt / (1 - t) = 1)
+        # at the last step x == x1_hat exactly (dt / (1 - t) = 1)
+        return x, (ptr.argmax(-1) if ptr is not None else None)
 
 
 def logit_normal(b, device, mean=-0.8, std=0.8, generator=None):
     return torch.sigmoid(torch.randn(b, device=device, generator=generator) * std + mean)
 
 
-def flow_loss(model, batch, generator=None, beta_xy=0.01):
+def pointer_target(x1, cands, cand_mask, tol_px=4.0, w=512, h=288):
+    """[B,T,K] index of the nearest live candidate within tol of a visible target slot, else N."""
+    n = cands.shape[2]
+    t_xy = (x1[..., :2] + 1) / 2 * x1.new_tensor([w, h])                 # [B,T,K,2] px
+    c_xy = cands[..., :2] * cands.new_tensor([w, h])                     # [B,T,N,2] px
+    d = (t_xy[:, :, :, None] - c_xy[:, :, None]).norm(dim=-1)            # [B,T,K,N]
+    d = d.masked_fill(~cand_mask[:, :, None], math.inf)
+    dmin, j = d.min(-1)
+    ok = (dmin <= tol_px) & (x1[..., 2] > 0)
+    return torch.where(ok, j, torch.full_like(j, n))
+
+
+def flow_loss(model, batch, generator=None, beta_xy=0.01, ptr_w=0.1):
     """FlowHMR x1 objective: SmoothL1 of x1_hat vs the clean target.
 
     x/y only where the target slot is visible (an unseen slot's position is a placeholder);
@@ -132,7 +169,8 @@ def flow_loss(model, batch, generator=None, beta_xy=0.01):
     t = logit_normal(b, x1.device, generator=generator)
     noise = torch.randn(x1.shape, device=x1.device, generator=generator)
     x_t = (1 - t.view(b, 1, 1, 1)) * noise + t.view(b, 1, 1, 1) * x1
-    pred = model(x_t, t, batch["cands"], batch["cand_mask"], fm)
+    res = model(x_t, t, batch["cands"], batch["cand_mask"], fm, return_ptr=model.pointer)
+    pred, logits = res if model.pointer else (res, None)
     vis = (x1[..., 2] > 0) & fm[..., None]
     sl1 = nn.functional.smooth_l1_loss
     xy_err = sl1(pred[..., :2], x1[..., :2], reduction="none", beta=beta_xy).sum(-1)
@@ -140,4 +178,12 @@ def flow_loss(model, batch, generator=None, beta_xy=0.01):
     real = fm[..., None].expand_as(vis)
     vis_err = sl1(pred[..., 2], x1[..., 2], reduction="none")
     vis_l = (vis_err * real).sum() / real.sum().clamp_min(1)
-    return xy + vis_l, {"xy": float(xy), "vis": float(vis_l)}
+    parts = {"xy": float(xy), "vis": float(vis_l)}
+    loss = xy + vis_l
+    if logits is not None:
+        tgt = pointer_target(x1, batch["cands"], batch["cand_mask"])
+        ce = nn.functional.cross_entropy(logits.flatten(0, 2), tgt.flatten(), reduction="none")
+        ce = (ce * real.flatten()).sum() / real.sum().clamp_min(1)
+        loss = loss + ptr_w * ce
+        parts["ptr"] = float(ce)
+    return loss, parts

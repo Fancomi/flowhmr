@@ -50,6 +50,7 @@ def main():
     p.add_argument("--n-double", type=int, default=6)
     p.add_argument("--n-single", type=int, default=2)
     p.add_argument("--slots", type=int, default=2)
+    p.add_argument("--pointer", action="store_true", help="pointer decode head over candidates")
     p.add_argument("--overfit", action="store_true", help="fixed batch from the first train split")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--workers", type=int, default=8)
@@ -70,7 +71,7 @@ def main():
     train = GenWindows(clips, length=args.length, stride=args.length // 2, train=not args.overfit,
                        drop=0.0 if args.overfit else args.drop, seed=args.seed)
     model = ShuttleMMDiT(slots=args.slots, dim=args.dim, n_double=args.n_double,
-                         n_single=args.n_single).to(dev)
+                         n_single=args.n_single, pointer=args.pointer).to(dev)
     emit({"train_windows": len(train), "clips": len(clips),
           "params_M": sum(p.numel() for p in model.parameters()) / 1e6})
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.wd)
@@ -97,7 +98,7 @@ def main():
                 epoch += 1
         batches = forever()
 
-    best = {"raw": math.inf, "snap": math.inf}
+    best = {"raw": math.inf, "snap": math.inf, "ptr": math.inf}
     t0 = time.time()
     for step in range(1, args.steps + 1):
         model.train()
@@ -117,7 +118,7 @@ def main():
             model.eval()
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 x = model.sample(batch["cands"], batch["cand_mask"], batch["frame_mask"],
-                                 steps=args.sample_steps).float()
+                                 steps=args.sample_steps)[0].float()
             emit({"step": step, "overfit_eval": slot_hits(x, batch["target"], batch["frame_mask"])})
         if not args.overfit and (step % args.eval_every == 0 or step == args.steps):
             res = score(model, val, protocol.VALIDATION, steps=args.sample_steps)

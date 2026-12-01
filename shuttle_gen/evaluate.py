@@ -7,7 +7,9 @@ visibility > 0. Points are in 288x512 input px (the rows' space).
 Decode modes:
   raw  - the generated (x, y) as is (the generator alone);
   snap - (x, y) moved to the nearest detector candidate within ``snap_px`` (else kept): the
-         "local heatmap correction" of the handoff, since candidates are heatmap peaks.
+         "local heatmap correction" of the handoff, since candidates are heatmap peaks;
+  ptr  - (pointer head only) the candidate the slot points to; generated (x, y) if it points to
+         none. Visibility is always the generated one.
 """
 import numpy as np
 import torch
@@ -19,9 +21,9 @@ from .data import H, W, GenWindows
 
 @torch.no_grad()
 def generate(model, clips, length=64, batch=64, steps=10, seed=0, device="cuda"):
-    """-> per clip float32 [F, K, 3] (x px, y px, visibility in [-1, 1])."""
+    """-> per clip float32 [F, K, 4] (x px, y px, visibility in [-1, 1], pointer index or -1)."""
     ds = GenWindows(clips, length=length, stride=max(1, length // 2), train=False)
-    out = [np.zeros((len(c["rows"]), model.slots, 3), np.float32) for c in clips]
+    out = [np.zeros((len(c["rows"]), model.slots, 4), np.float32) for c in clips]
     best = [np.full(len(c["rows"]), np.inf) for c in clips]
     gen = torch.Generator(device=device).manual_seed(seed)
     model.eval()
@@ -30,8 +32,12 @@ def generate(model, clips, length=64, batch=64, steps=10, seed=0, device="cuda")
         b = {k: torch.stack([it[k] for it in items]).to(device)
              for k in ("cands", "cand_mask", "frame_mask")}
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            x = model.sample(b["cands"], b["cand_mask"], b["frame_mask"], steps=steps,
-                             generator=gen).float().cpu().numpy()
+            x, ptr = model.sample(b["cands"], b["cand_mask"], b["frame_mask"], steps=steps,
+                                  generator=gen)
+            n_cand = b["cands"].shape[2]
+            ptr = torch.full(x.shape[:3], -1, device=x.device) if ptr is None else \
+                torch.where(ptr == n_cand, -1, ptr)
+            x = torch.cat([x.float(), ptr[..., None].float()], -1).cpu().numpy()
         for it, xi in zip(items, x):
             ci, s = it["clip"], it["start"]
             n = int(it["frame_mask"].sum())
@@ -45,17 +51,19 @@ def generate(model, clips, length=64, batch=64, steps=10, seed=0, device="cuda")
     return out
 
 
-def to_rows(clips, gen, snap_px=None):
-    """Contract rows with generator points (optionally snapped to candidates)."""
+def to_rows(clips, gen, snap_px=None, vis_thr=0.0, use_ptr=False):
+    """Contract rows with generator points (optionally pointer-decoded / snapped to candidates)."""
     rows = []
     for clip, g in zip(clips, gen):
         cands = clip["cands"].astype(np.float32)
         for r, gf, cf in zip(clip["rows"], g, cands):
             pts = []
-            for x, y, v in gf:
-                if v <= 0:
+            for x, y, v, j in gf:
+                if v <= vis_thr:
                     continue
-                if snap_px is not None:
+                if use_ptr and j >= 0:
+                    x, y = float(cf[int(j), 0]), float(cf[int(j), 1])
+                elif snap_px is not None:
                     valid = cf[:, 2] > 0
                     if valid.any():
                         d = np.hypot(cf[:, 0] - x, cf[:, 1] - y)
@@ -72,8 +80,11 @@ def score(model, split_clips, sources, snap_px=4.0, **kw):
     """{mode: summary} over {split: clips}; modes raw / snap."""
     gens = {s: generate(model, c, **kw) for s, c in split_clips.items()}
     out = {}
-    for mode, snap in (("raw", None), ("snap", snap_px)):
-        table = {s: to_rows(split_clips[s], gens[s], snap) for s in split_clips}
+    modes = [("raw", None, False), ("snap", snap_px, False)]
+    if model.pointer:
+        modes.append(("ptr", None, True))
+    for mode, snap, ptr in modes:
+        table = {s: to_rows(split_clips[s], gens[s], snap, use_ptr=ptr) for s in split_clips}
         out[mode] = summary(table, sources)
     return out
 
