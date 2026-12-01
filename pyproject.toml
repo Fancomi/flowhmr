@@ -1,0 +1,22 @@
+# Packaging for the trajectory layer only (shuttle_tracks). The rest of this tree is upstream
+# FlowHMR / research code and is deliberately NOT included.
+#
+#   pip install -e .        # or: pip install .
+#   export SHUTTLE_PROTOCOL_DIR=/path/to/sport360_tracknetv5_dinov3/scripts   # needed when
+#                           # not run from the sibling-worktree layout
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shuttle-tracks"
+version = "0.1.0"
+description = "Whole-clip shuttlecock trajectory layer (link + filter) for the ball_level_v2 contract"
+requires-python = ">=3.9"
+dependencies = ["numpy"]
+
+[project.scripts]
+shuttle-tracks-sweep = "shuttle_tracks.sweep:main"
+
+[tool.setuptools]
+packages = ["shuttle_tracks"]
