@@ -34,10 +34,13 @@ def main():
     parser.add_argument("--cache", type=Path, default=DINOV3 / "cache/shuttle4_round6_frames")
     parser.add_argument("--out", type=Path, default=ROOT / "runs/cands")
     parser.add_argument("--workers", type=int, default=12)
+    parser.add_argument("--weights", type=Path, default=RELEASED,
+                        help="detector checkpoint (e.g. an early cycle for less memorised "
+                             "train candidates); rows are only checked for the released one")
     args = parser.parse_args()
     protocol = load_protocol()
     manifest = json.loads(args.manifest.read_text())
-    detector = FrozenDetector(RELEASED).cuda()
+    detector = FrozenDetector(args.weights).cuda()
     args.out.mkdir(parents=True, exist_ok=True)
     for split in args.splits.split(","):
         if (args.out / f"{split}.npy").exists():
@@ -48,10 +51,10 @@ def main():
         rows = extract(detector, dataset, protocol.THRESHOLD, protocol.MAX_BALLS,
                        workers=args.workers)
         cands = np.stack([r.pop("cands") for r in rows])
-        info = {"split": split, "rows": len(rows),
+        info = {"split": split, "weights": str(args.weights), "rows": len(rows),
                 "mean_cands": float((cands[..., 2] > 0).sum(1).mean())}
         archived = ROOT / "runs/rows" / f"{split}.json"
-        if archived.exists():
+        if archived.exists() and args.weights == RELEASED:
             info["points_identical_to_rows"] = rows == json.loads(archived.read_text())
         np.save(args.out / f"{split}.npy", cands)
         (args.out / f"{split}.json").write_text(json.dumps(rows))

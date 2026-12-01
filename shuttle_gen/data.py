@@ -55,12 +55,20 @@ class GenWindows(Dataset):
     ``train``: windows start at random offsets (``seed`` + epoch via ``set_epoch``), and
     candidates are perturbed (``drop``: zero a candidate; heat jitter) so the generator does not
     rely on the detector being as clean as on its own training data.
+    ``extra``: alternative candidate arrays per clip (aligned with ``clips``, e.g. from earlier
+    detector checkpoints, whose train-set candidates are as noisy as the released detector's on
+    held-out data); each train window draws its candidates uniformly from [own] + extra.
     Eval: windows at ``stride`` (every frame covered); ``index`` keeps (clip, start).
     """
 
     def __init__(self, clips, length=64, stride=32, train=False, drop=0.0, seed=0,
-                 slots=K_SLOTS):
+                 slots=K_SLOTS, extra=()):
         self.clips, self.length, self.train, self.drop = clips, int(length), train, float(drop)
+        self.extra = [[c["cands"] for c in e] for e in extra]
+        for e in extra:
+            if [c["id"] for c in e] != [c["id"] for c in clips] or any(
+                    len(a["cands"]) != len(b["cands"]) for a, b in zip(e, clips)):
+                raise ValueError("extra candidates not aligned with the clips")
         self.targets = [clip_target(c, slots) for c in clips]
         self.seed, self.epoch = int(seed), 0
         self.index = []
@@ -84,7 +92,11 @@ class GenWindows(Dataset):
         if self.train and n > t:
             start = int(np.clip(start + rng.integers(-t // 2, t // 2 + 1), 0, n - t))
         end = min(n, start + t)
-        cands = normalise_cands(clip["cands"][start:end])
+        source = clip["cands"]
+        if self.train and self.extra:
+            j = int(rng.integers(len(self.extra) + 1))
+            source = source if j == 0 else self.extra[j - 1][ci]
+        cands = normalise_cands(source[start:end])
         target = self.targets[ci][start:end].copy()
         valid = end - start
         if valid < t:

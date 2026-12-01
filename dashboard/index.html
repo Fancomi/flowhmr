@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>shuttle 看板 · 检测器 / 轨迹层 / 生成器</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css"></head>
+<body>
+<header>
+  <div class="brand"><b>shuttle 看板 · 检测器 / 轨迹层 / 生成器</b><small>只读 · 检测器直接引用 dinov3 仓库记录 · 不启动训练或推理</small></div>
+  <nav id="nav">
+    <a href="#/current" data-page="current">当前训练</a>
+    <a href="#/history" data-page="history">历史实验</a>
+    <a href="#/detail" data-page="detail">实验详情</a>
+  </nav>
+  <div class="tools">
+    <span id="fresh"></span>
+    <label><input id="auto" type="checkbox" checked> 自动更新 5s</label>
+    <button id="refresh" type="button">刷新</button>
+  </div>
+</header>
+<main>
+  <div id="banner" class="notice error" hidden></div>
+  <div id="alarms"></div>
+  <section id="page-current" class="page" hidden></section>
+  <section id="page-history" class="page" hidden></section>
+  <section id="page-detail" class="page" hidden></section>
+</main>
+<div id="tooltip" role="tooltip" hidden></div>
+<script src="/core.js"></script>
+<script src="/chart.js"></script>
+<script src="/current.js"></script>
+<script src="/history.js"></script>
+<script src="/detail.js"></script>
+<script src="/main.js"></script>
+</body></html>

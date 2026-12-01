@@ -55,6 +55,9 @@ def main():
     p.add_argument("--partial-mask", action="store_true",
                    help="no visibility/pointer target for unlabelled slots on partial frames")
     p.add_argument("--overfit", action="store_true", help="fixed batch from the first train split")
+    p.add_argument("--extra-cands", default="",
+                   help="comma list of extra candidate dirs (same train splits, other detector "
+                        "checkpoints); each train window draws one source uniformly")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--workers", type=int, default=8)
     args = p.parse_args()
@@ -71,8 +74,11 @@ def main():
 
     splits = args.train_splits.split(",")
     clips = [c for s in (splits[:1] if args.overfit else splits) for c in load_split(args.cands, s)]
+    extra = [[c for s in splits for c in load_split(d, s)]
+             for d in args.extra_cands.split(",") if d and not args.overfit]
     train = GenWindows(clips, length=args.length, stride=args.length // 2, train=not args.overfit,
-                       drop=0.0 if args.overfit else args.drop, seed=args.seed, slots=args.slots)
+                       drop=0.0 if args.overfit else args.drop, seed=args.seed, slots=args.slots,
+                       extra=extra)
     model = ShuttleMMDiT(slots=args.slots, dim=args.dim, n_double=args.n_double,
                          n_single=args.n_single, pointer=args.pointer).to(dev)
     emit({"train_windows": len(train), "clips": len(clips),
