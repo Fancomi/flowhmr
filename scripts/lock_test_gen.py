@@ -80,7 +80,8 @@ def main():
     ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
     a = ck["args"]
     model = ShuttleMMDiT(slots=int(a["slots"]), dim=int(a["dim"]), n_double=int(a["n_double"]),
-                         n_single=int(a["n_single"]), pointer=True).cuda()
+                         n_single=int(a["n_single"]), pointer=True,
+                         mm_band=a.get("mm_band")).cuda()
     model.load_state_dict(ck["model"])
     layer = json.loads(args.layer) if args.layer else None
     decode = {"samples": args.samples, "seed": args.seed, "thr": args.thr, "max_balls": P.MAX_BALLS,

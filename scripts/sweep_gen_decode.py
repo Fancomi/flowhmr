@@ -31,7 +31,8 @@ def main():
     ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
     a = ck["args"]
     model = ShuttleMMDiT(slots=int(a["slots"]), dim=int(a["dim"]), n_double=int(a["n_double"]),
-                         n_single=int(a["n_single"]), pointer=a.get("pointer") is True).cuda()
+                         n_single=int(a["n_single"]), pointer=a.get("pointer") is True,
+                         mm_band=a.get("mm_band")).cuda()
     model.load_state_dict(ck["model"])
     protocol = load_protocol()
     val = {s: load_split(a["cands"], s) for s in protocol.VALIDATION_SPLITS}

@@ -9,8 +9,9 @@ n_single (adaLN modulation by the diffusion time, RMS qk-norm). Their RoPE is ne
 positions 0): the two streams have different token densities per frame, so a shared 1-D index
 is meaningless; frame position enters as an explicit sinusoidal embedding on both streams.
 
-Attention (``narrowband_v2m`` analogue): motion<->motion over the whole window; motion<->context
-within +-``band`` frames; context<->context within +-1 frame.
+Attention (``narrowband_v2m`` analogue): motion<->motion within +-``mm_band`` frames (None = whole
+window; FlowHMR uses narrowband_length 2 s = +-60 frames); motion<->context within +-``band``
+frames; context<->context within +-1 frame.
 
 Optional pointer decode head (``pointer=True``): each generated slot token scores the candidate
 tokens of its own frame plus a "none" key -> which heatmap peak this slot is. Decoding then takes
@@ -49,9 +50,9 @@ def fourier_xy(xy, n_freq=10):
 
 class ShuttleMMDiT(nn.Module):
     def __init__(self, slots=2, cand_dim=67, dim=256, heads=8, n_double=6, n_single=2,
-                 band=3, mlp_ratio=4.0, max_len=4096, pointer=False):
+                 band=3, mlp_ratio=4.0, max_len=4096, pointer=False, mm_band=None):
         super().__init__()
-        self.slots, self.dim, self.band = slots, dim, band
+        self.slots, self.dim, self.band, self.mm_band = slots, dim, band, mm_band
         rope = {"max_seq_len": torch.zeros(max_len), "use_real": True}
         blk = dict(num_heads=heads, mlp_ratio=mlp_ratio, dropout=0.0, mlp_act_type="gelu_tanh",
                    qk_norm_type="rms", positional_encoding_cfg=rope)
@@ -83,7 +84,8 @@ class ShuttleMMDiT(nn.Module):
         dev = frame_mask.device
         fm = torch.arange(t, device=dev).repeat_interleave(k)           # frame of motion tokens
         fc = torch.arange(t, device=dev).repeat_interleave(n)
-        mm = torch.ones(t * k, t * k, dtype=torch.bool, device=dev)
+        mm = torch.ones(t * k, t * k, dtype=torch.bool, device=dev) if self.mm_band is None else \
+            (fm[:, None] - fm[None, :]).abs() <= self.mm_band
         mc = (fm[:, None] - fc[None, :]).abs() <= self.band
         cc = (fc[:, None] - fc[None, :]).abs() <= 1
         full = torch.cat([torch.cat([mm, mc], 1), torch.cat([mc.T, cc], 1)], 0)

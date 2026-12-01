@@ -50,6 +50,8 @@ def main():
     p.add_argument("--n-double", type=int, default=6)
     p.add_argument("--n-single", type=int, default=2)
     p.add_argument("--slots", type=int, default=2)
+    p.add_argument("--mm-band", type=int, default=None,
+                   help="motion<->motion attention band in frames (FlowHMR: 60); default whole window")
     p.add_argument("--pointer", action="store_true", help="pointer decode head over candidates")
     p.add_argument("--ptr-w", type=float, default=0.1, help="pointer cross-entropy weight")
     p.add_argument("--partial-mask", action="store_true",
@@ -80,7 +82,8 @@ def main():
                        drop=0.0 if args.overfit else args.drop, seed=args.seed, slots=args.slots,
                        extra=extra)
     model = ShuttleMMDiT(slots=args.slots, dim=args.dim, n_double=args.n_double,
-                         n_single=args.n_single, pointer=args.pointer).to(dev)
+                         n_single=args.n_single, pointer=args.pointer,
+                         mm_band=args.mm_band).to(dev)
     emit({"train_windows": len(train), "clips": len(clips),
           "params_M": sum(p.numel() for p in model.parameters()) / 1e6})
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.wd)
