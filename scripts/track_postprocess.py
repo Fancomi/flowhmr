@@ -34,6 +34,9 @@ RELEASED = DINOV3 / "weights/dinov3_round6_ep6.pt"
 
 
 def decode_split(protocol, model, manifest, cache, split, device):
+    # protocol.scoring_view takes the parsed manifest dict, not a path
+    if isinstance(manifest, (str, Path)):
+        manifest = json.loads(Path(manifest).read_text())
     view = protocol.scoring_view(manifest, (split,))
     dataset = Windows(view, cache, [split], radius=4)
     return decode_rows(model=model, dataset=dataset, workers=8)
@@ -50,6 +53,10 @@ def main():
     parser.add_argument("--weights", default=str(RELEASED),
                         help="decoder checkpoint; the cache then holds THAT checkpoint's points")
     parser.add_argument("--rows-dir", type=Path, default=ROOT / "runs/rows")
+    parser.add_argument("--arch", default="dinov3_sep3",
+                        choices=("dinov3_sep3", "tracknetv5"),
+                        help="architecture of --weights (tracknetv5 = the original TrackNetV5 "
+                             "reference checkpoint, same contract decode)")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--score", action="store_true",
                         help="also print selection/total scores of plain vs trajectory layer")
@@ -65,7 +72,7 @@ def main():
         weights = (ROOT / weights) if (ROOT / weights).exists() else (DINOV3 / weights)
     state = torch.load(weights, map_location=args.device,
                        weights_only=str(weights).endswith("dinov3_round6_ep6.pt"))
-    model = make_model("dinov3_sep3").to(args.device)
+    model = make_model(args.arch).to(args.device)
     model.load_state_dict(state.get("model", state), strict=True)
     model.eval()
 
