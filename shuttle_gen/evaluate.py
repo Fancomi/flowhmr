@@ -57,17 +57,69 @@ def generate(model, clips, length=64, batch=64, steps=10, seed=0, device="cuda")
     return out
 
 
+def pointed(gc):
+    """[F, K, 5] generation -> [F, K] int candidate index the slot emits (-1 = nothing)."""
+    ok = (gc[..., 2] > 0) & (gc[..., 4] < 0.5) & (gc[..., 3] >= 0)
+    return np.where(ok, gc[..., 3], -1).astype(np.int64)
+
+
+def votes_from_pointers(ptrs, n_cand):
+    """[S][F, K] pointers of S samples (one clip) -> [F, N] vote fractions."""
+    v = np.zeros((ptrs[0].shape[0], n_cand), np.float32)
+    for p in ptrs:
+        hit = np.zeros(v.shape, dtype=bool)
+        f, k = np.nonzero(p >= 0)
+        hit[f, p[f, k]] = True
+        v += hit
+    return v / len(ptrs)
+
+
+def generate_pointers(model, clips, samples=8, seed=0, **kw):
+    """-> per clip [S][F, K] pointers (the per-sample trajectories behind the votes)."""
+    out = [[] for _ in clips]
+    for s in range(samples):
+        for o, gc in zip(out, generate(model, clips, seed=seed + s, **kw)):
+            o.append(pointed(gc))
+    return out
+
+
 def generate_votes(model, clips, samples=8, seed=0, **kw):
     """Pointer-head ensemble: -> per clip float32 [F, N] fraction of the ``samples`` noise draws
     in which some visible slot points (p(none) < 0.5) at each candidate."""
-    votes = [np.zeros((len(c["rows"]), c["cands"].shape[1]), np.float32) for c in clips]
-    for s in range(samples):
-        for v, gc in zip(votes, generate(model, clips, seed=seed + s, **kw)):
-            hit = np.zeros(v.shape, dtype=bool)
-            f, k = np.nonzero((gc[..., 2] > 0) & (gc[..., 4] < 0.5) & (gc[..., 3] >= 0))
-            hit[f, gc[f, k, 3].astype(int)] = True
-            v += hit
-    return [v / samples for v in votes]
+    return [votes_from_pointers(p, c["cands"].shape[1])
+            for p, c in zip(generate_pointers(model, clips, samples, seed, **kw), clips)]
+
+
+def track_votes(ptrs, n_cand, min_len=1):
+    """Trajectory-level support. Each sample's slot is cut into segments of consecutive frames
+    with a pointer; a segment's support = mean per-frame vote of the peaks it points at. Returns
+    [F, N] = max support of any segment (length >= ``min_len``) through that candidate, so a peak
+    the majority skips on one frame is kept when it sits inside a track the samples agree on."""
+    votes = votes_from_pointers(ptrs, n_cand)
+    sup = np.zeros_like(votes)
+    for p in ptrs:
+        for k in range(p.shape[1]):
+            col, f = p[:, k], 0
+            while f < len(col):
+                if col[f] < 0:
+                    f += 1
+                    continue
+                e = f
+                while e < len(col) and col[e] >= 0:
+                    e += 1
+                if e - f >= min_len:
+                    fr = np.arange(f, e)
+                    s = votes[fr, col[f:e]].mean()
+                    np.maximum.at(sup, (fr, col[f:e]), s)
+                f = e
+    return votes, sup
+
+
+def combine_rows(clips, votes, sup, thr=0.5, seg_thr=1.1, max_balls=2):
+    """Emit a candidate when vote >= thr or its best trajectory support >= seg_thr."""
+    keep = [np.where((v >= thr) | (s >= seg_thr), np.maximum(v, 1e-3), 0.0)
+            for v, s in zip(votes, sup)]
+    return votes_to_rows(clips, keep, 1e-3, max_balls)
 
 
 def votes_to_rows(clips, votes, thr=0.5, max_balls=2):
