@@ -38,3 +38,6 @@ __pycache__/
 
 .venv/
 third_party/pi4_camera/
+
+# one-off experiments and process notes (not built, imported or required by the formal entry)
+.local/
