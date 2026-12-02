@@ -1,0 +1,153 @@
+{
+ "contract": {
+  "protocol": "ball_level_v2",
+  "threshold": 0.3,
+  "tolerance_original_px": 10.0,
+  "max_balls": 2,
+  "eval_batch": 8,
+  "decode": "temporal_fusion_3",
+  "validation_sources": {
+   "tracknetv2": [
+    "base_val"
+   ],
+   "professional": [
+    "new_probe"
+   ],
+   "field": [
+    "old_probe",
+    "r6_val"
+   ]
+  },
+  "test_sources": {
+   "tracknetv2": [
+    "base_test"
+   ],
+   "professional": [
+    "professional_test"
+   ],
+   "field": [
+    "hard_val",
+    "r6_test"
+   ]
+  },
+  "score": "mean over sources of (FDR + miss), counts pooled per source",
+  "selection": "lowest 选模分, ties -> earlier epoch; test decoded after the lock"
+ },
+ "checkpoint": "runs/gen_v4_mix6/step15000.pt",
+ "sha256": "0198a7a38ede932c4a00911a82aad6b1a3b84e7e61cf706fdbac0ad836ddce48",
+ "decode": {
+  "samples": 8,
+  "seed": 0,
+  "thr": 0.5,
+  "max_balls": 2,
+  "length": 64,
+  "sample_steps": 10,
+  "track_layer": null
+ },
+ "validation": {
+  "base_val": {
+   "counts": {
+    "frames": 9282,
+    "balls": 7671,
+    "points": 7379,
+    "tp": 7195,
+    "fn": 476,
+    "fp": 128,
+    "negative_frames": 1611,
+    "background_fp_frames": 12,
+    "fp_partial": 56
+   },
+   "tp": 7195,
+   "fp": 128,
+   "fn": 476,
+   "balls": 7671,
+   "fdr": 0.017479175201420182,
+   "miss": 0.062051883717898576,
+   "f1": 0.9597172202214219,
+   "multi_frames": 0,
+   "multi_fdr": null,
+   "multi_miss": null,
+   "background_fpr": 0.0074487895716946
+  },
+  "new_probe": {
+   "counts": {
+    "frames": 12012,
+    "balls": 7726,
+    "points": 7671,
+    "tp": 7093,
+    "fn": 633,
+    "fp": 220,
+    "negative_frames": 4286,
+    "background_fp_frames": 71,
+    "fp_partial": 358
+   },
+   "tp": 7093,
+   "fp": 220,
+   "fn": 633,
+   "balls": 7726,
+   "fdr": 0.03008341309995898,
+   "miss": 0.08193114159979291,
+   "f1": 0.9432808032448966,
+   "multi_frames": 0,
+   "multi_fdr": null,
+   "multi_miss": null,
+   "background_fpr": 0.016565562295846943
+  },
+  "old_probe": {
+   "counts": {
+    "frames": 3996,
+    "balls": 2090,
+    "points": 1985,
+    "tp": 1802,
+    "fn": 288,
+    "fp": 183,
+    "negative_frames": 1937,
+    "background_fp_frames": 126,
+    "multi_frames": 31,
+    "multi_balls": 62,
+    "multi_tp": 50,
+    "multi_fp": 6
+   },
+   "tp": 1802,
+   "fp": 183,
+   "fn": 288,
+   "balls": 2090,
+   "fdr": 0.09219143576826197,
+   "miss": 0.13779904306220095,
+   "f1": 0.8844171779141105,
+   "multi_frames": 31,
+   "multi_fdr": 0.10714285714285714,
+   "multi_miss": 0.1935483870967742,
+   "background_fpr": 0.06504904491481672
+  },
+  "r6_val": {
+   "counts": {
+    "frames": 5960,
+    "balls": 3829,
+    "points": 3463,
+    "tp": 3280,
+    "fn": 549,
+    "fp": 183,
+    "negative_frames": 2413,
+    "background_fp_frames": 49,
+    "multi_frames": 282,
+    "multi_balls": 564,
+    "multi_tp": 366,
+    "multi_fp": 8
+   },
+   "tp": 3280,
+   "fp": 183,
+   "fn": 549,
+   "balls": 3829,
+   "fdr": 0.052844354605833095,
+   "miss": 0.14337947244711413,
+   "f1": 0.8996160175534833,
+   "multi_frames": 282,
+   "multi_fdr": 0.0213903743315508,
+   "multi_miss": 0.35106382978723405,
+   "background_fpr": 0.020306672192291753
+  }
+ },
+ "selection_score": 0.13337841738446024,
+ "at": "2026-12-02T04:09:16.247917+00:00"
+}

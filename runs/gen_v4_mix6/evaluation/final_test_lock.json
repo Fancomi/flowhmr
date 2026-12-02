@@ -1,0 +1,53 @@
+{
+ "contract": {
+  "protocol": "ball_level_v2",
+  "threshold": 0.3,
+  "tolerance_original_px": 10.0,
+  "max_balls": 2,
+  "eval_batch": 8,
+  "decode": "temporal_fusion_3",
+  "validation_sources": {
+   "tracknetv2": [
+    "base_val"
+   ],
+   "professional": [
+    "new_probe"
+   ],
+   "field": [
+    "old_probe",
+    "r6_val"
+   ]
+  },
+  "test_sources": {
+   "tracknetv2": [
+    "base_test"
+   ],
+   "professional": [
+    "professional_test"
+   ],
+   "field": [
+    "hard_val",
+    "r6_test"
+   ]
+  },
+  "score": "mean over sources of (FDR + miss), counts pooled per source",
+  "selection": "lowest 选模分, ties -> earlier epoch; test decoded after the lock"
+ },
+ "checkpoint": "runs/gen_v4_mix6/step15000.pt",
+ "sha256": "0198a7a38ede932c4a00911a82aad6b1a3b84e7e61cf706fdbac0ad836ddce48",
+ "step": 15000,
+ "decode": {
+  "samples": 8,
+  "seed": 0,
+  "thr": 0.5,
+  "max_balls": 2,
+  "length": 64,
+  "sample_steps": 10,
+  "track_layer": null
+ },
+ "selection_score": 0.13337841738446024,
+ "validation_evaluations": 300,
+ "git_commit": "6f37b78271a2887d5591bcddc7384ef22bdf8c07",
+ "written_before_test_inference": true,
+ "at": "2026-12-02T04:09:16.248696+00:00"
+}
