@@ -398,7 +398,14 @@ grep -n "" Makefile | sed -n 1,40p                             # rows / rows-rel
 | (b) `gen_v5_w300`：300 帧窗口 + 运动↔运动 ±60 分带，batch 8，12k 步，c1+c2 | 0.1394（s10500, 8 票 thr0.5） | — | — | miss 0.149 | **不优于** 64 帧；field 漏检变多 |
 | (c) 整条轨迹支持度（`track_votes`/`combine_rows`，`scripts/sweep_gen_tracks.py`，45 组） | 最好 0.1350 = seg_thr 1.1（即关掉轨迹支持） | | | | 启用时 miss 降 ~0.01，但 FDR 升 ~0.015–0.02，最好 0.1428 → **无增益** |
 
-日志：`runs/votes/tracks_v4_mix.log`、`runs/gen_v5_w300/log.jsonl`。
+| (a) `gen_v4_mix6`：6 套候选源（发布 + adamw10 c1/c2/c3 + muon10 c1/c2），其余同 gen_v4_mix | 8 票 thr0.5：s13500 0.1337 / **s15000 0.1334** | (0.017, 0.062) | (0.030, 0.082) | (0.067, 0.141) | 与 0.1350 差 0.0016 → **无差别**。但**单样本** ptr 0.1424→**0.1361**：投票收益被吸收进单样本，推理可省 8 倍 |
+| 解码门控（`scripts/sweep_gen_gate.py`，gen_v4_mix s13500：vis 门开/关 × p(none) 0.3–0.7 × thr） | 0.1348–0.1387，默认即最优 | | | | **沉默漏检解码救不回**，只能沿 FDR/miss 前沿平移 |
+
+日志：`runs/votes/tracks_v4_mix.log`、`runs/votes/gate_v4_mix.log`、`runs/votes/mix6_s1*.log`、`runs/gen_v5_w300/log.jsonl`。
+
+结论：候选多样性（3→6 源）、长窗口、轨迹级投票、解码门控四项在验证集上都没有把 8 票选模分推出 ±0.007 噪声带；
+当前平台 ≈0.133–0.135。剩余差距集中在 field miss（0.14 vs 轨迹层 0.103），且是模型判"无球"而非解码问题。
+锁测候选：gen_v4_mix step13500（已记录选择）或 gen_v4_mix6 step15000（同分，单样本更强）——**打开测试集需用户确认**。
 
 下一步顺序：(a) 6 套候选源（+adamw10 cycle3、muon cycle1/2，提取中）；(b) 运动↔运动改 ±60 分带后上
 300 帧窗口；(c) 按样本整条轨迹选择替代逐帧投票；(d) 每项只看验证集、与当前 0.1350 比，差距小于 0.007 视为无差别。
